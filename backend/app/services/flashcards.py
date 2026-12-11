@@ -31,6 +31,10 @@ class StudySheetNotFoundError(LookupError):
     """The requested destination sheet does not exist."""
 
 
+def normalize_flashcard_phrase(phrase: str) -> str:
+    return re.sub(r"\s+", " ", phrase).strip().casefold()
+
+
 def create_flashcard(
     db: Session,
     sheet_id: int,
@@ -44,9 +48,9 @@ def create_flashcard(
         raise StudySheetNotFoundError("Study sheet not found.")
 
     # A normalized duplicate check prevents accidental repeat cards while preserving meaningful punctuation in the saved phrase.
-    normalized_phrase = re.sub(r"\s+", " ", phrase).strip().casefold()
+    normalized_phrase = normalize_flashcard_phrase(phrase)
     existing_phrases = list_sheet_phrases(db, sheet_id)
-    if any(re.sub(r"\s+", " ", item).strip().casefold() == normalized_phrase for item in existing_phrases):
+    if any(normalize_flashcard_phrase(item) == normalized_phrase for item in existing_phrases):
         raise FlashcardDuplicateError("This word already exists in the selected sheet.")
 
     card = Flashcard(
@@ -106,14 +110,15 @@ def update_flashcard_content(
 
 
 def delete_flashcard(db: Session, card: Flashcard) -> None:
-    sheet = card.sheet
-    workbook_id = sheet.workbook_id
     try:
+        sheet = get_sheet_for_update(db, card.sheet_id)
+        if sheet is None:
+            return
         # Removing the card also removes its session-card links through the existing FK cascade; refresh cached counts in the same transaction.
         delete_flashcard_record(db, card)
         db.flush()
         refresh_sheet_card_count(db, sheet)
-        refresh_workbook_counts(db, workbook_id)
+        refresh_workbook_counts(db, sheet.workbook_id)
         db.commit()
     except SQLAlchemyError as error:
         db.rollback()

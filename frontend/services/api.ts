@@ -435,19 +435,42 @@ export async function getHealth(): Promise<HealthResponse> {
 export async function importWorkbook(
   file: File,
 ): Promise<WorkbookImportResponse> {
+  return uploadImportFile<WorkbookImportResponse>("/api/v1/workbooks/import", file);
+}
+
+export async function getExcelImportTabs(file: File): Promise<string[]> {
+  return uploadImportFile<string[]>("/api/v1/sheet-import/tabs", file);
+}
+
+export async function importSheetIntoWorkbook(
+  workbookId: number,
+  file: File,
+  tab?: string,
+): Promise<WorkbookDetail> {
+  return uploadImportFile<WorkbookDetail>(`/api/v1/workbooks/${workbookId}/sheets/import`, file, tab);
+}
+
+export async function importVocabularyIntoSheet(
+  sheetId: number,
+  file: File,
+  tab?: string,
+): Promise<SheetDetail> {
+  return uploadImportFile<SheetDetail>(`/api/v1/sheets/${sheetId}/cards/import`, file, tab);
+}
+
+async function uploadImportFile<T>(path: string, file: File, tab?: string): Promise<T> {
   const formData = new FormData();
   formData.append("file", file);
+  if (tab !== undefined) formData.append("tab", tab);
 
-  // Endpoint /api/v1/workbooks/import yêu cầu quyền Administrator (Depends(get_current_admin)).
-  // Do gửi multipart FormData nên ta không can thiệp thủ công vào Content-Type (để trình duyệt tự tính boundary),
-  // nhưng bắt buộc phải đính kèm header Authorization chứa Bearer token của admin đăng nhập.
+  // The browser sets the multipart boundary. Each endpoint checks the signed-in user's permissions.
   const token = getStoredAuthToken();
   const headers = new Headers();
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const response = await fetch(`${apiBaseUrl}/api/v1/workbooks/import`, {
+  const response = await fetch(`${apiBaseUrl}${path}`, {
     method: "POST",
     headers,
     body: formData,
@@ -457,7 +480,7 @@ export async function importWorkbook(
     throw await toWorkbookImportError(response);
   }
 
-  return (await response.json()) as WorkbookImportResponse;
+  return (await response.json()) as T;
 }
 
 export async function getWorkbooks(): Promise<WorkbookListItem[]> {
@@ -1464,7 +1487,7 @@ async function toWorkbookImportError(
     }
     if (Array.isArray(detail) && detail.every(isImportValidationError)) {
       return new WorkbookImportError(
-        "Workbook contains validation errors.",
+        "The file contains validation errors.",
         detail,
       );
     }

@@ -13,6 +13,7 @@ from app.api.guest_ai import router as guest_ai_router
 from app.api.notifications import router as notifications_router
 from app.api.quick_recall import router as quick_recall_router
 from app.api.reading import router as reading_router
+from app.api.sheet_import import router as sheet_import_router
 from app.api.sheets import router as sheets_router
 from app.api.speaking import router as speaking_router
 from app.api.study_sessions import router as study_sessions_router
@@ -37,7 +38,7 @@ api_app.include_router(health_router, prefix="/api/v1")
 api_app.include_router(auth_router, prefix="/api/v1")
 # Learning content is public through the single read-only preview workbook; guest study sessions keep user_id NULL.
 for public_learning_router in (
-    workbooks_router, sheets_router, flashcards_router,
+    workbooks_router, sheets_router, flashcards_router, sheet_import_router,
     ai_router, writing_router, speaking_router, dashboard_router, calendar_router,
     video_practice_router, reading_router,
     ielts_router,

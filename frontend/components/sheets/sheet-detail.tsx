@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "@/context/auth-context";
+import { SheetImportForm } from "@/components/import/sheet-import-form";
 import { AddFlashcardModal } from "@/components/sheets/add-flashcard-modal";
 import { InlineNameEditor } from "@/components/shared/inline-name-editor";
 import { PrioritySelector } from "@/components/sheets/priority-selector";
@@ -23,6 +24,7 @@ import { WorkbookCover } from "@/components/illustrations/workbook-cover";
 import {
   ApiRequestError,
   getSheet,
+  importVocabularyIntoSheet,
   updateSheetName,
   type SheetDetail,
   type SheetPriority,
@@ -210,6 +212,19 @@ export function SheetDetailView({ sheetId }: SheetDetailProps) {
                 />
               )}
             </div>
+            {canManage && (
+              <div className="mt-4">
+                <SheetImportForm
+                  key={sheet.id}
+                  label="Import vocabulary"
+                  onImport={async (file, tab) => {
+                    const updatedSheet = await importVocabularyIntoSheet(sheet.id, file, tab);
+                    setSheet(updatedSheet);
+                    return `Vocabulary imported. This sheet now has ${updatedSheet.card_count} cards.`;
+                  }}
+                />
+              </div>
+            )}
           </section>
         </div>
 
