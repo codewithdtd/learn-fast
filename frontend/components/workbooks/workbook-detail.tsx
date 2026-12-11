@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { Icon } from "@/components/layout/app-shell";
+import { SheetImportForm } from "@/components/import/sheet-import-form";
 import { useAuth } from "@/context/auth-context";
 import { InlineNameEditor } from "@/components/shared/inline-name-editor";
 import { NamedEntityCreateForm } from "@/components/shared/named-entity-create-form";
@@ -17,6 +18,7 @@ import {
   createSheet,
   getWorkbook,
   getWorkbooks,
+  importSheetIntoWorkbook,
   moveSheetsToWorkbook,
   updateSheetName,
   updateWorkbookName,
@@ -130,6 +132,10 @@ export function WorkbookDetailView({ workbookId }: WorkbookDetailProps) {
       onSheetCreated={async (name) => {
         setWorkbook(await createSheet(Number(workbookId), name));
       }}
+      onSheetImported={async (file, tab) => {
+        setWorkbook(await importSheetIntoWorkbook(loadedWorkbook.id, file, tab));
+        return "Sheet imported into this workbook.";
+      }}
       onSheetDeleted={async () => {
         setWorkbook(await getWorkbook(workbookId));
       }}
@@ -177,6 +183,7 @@ function WorkbookDetailContent({
   onSheetRenamed,
   onSheetsMoved,
   onSheetCreated,
+  onSheetImported,
   onSheetDeleted,
   onWorkbookDeleted,
 }: {
@@ -187,6 +194,7 @@ function WorkbookDetailContent({
   onSheetRenamed: (sheetId: number, name: string) => Promise<void>;
   onSheetsMoved: () => Promise<void>;
   onSheetCreated: (name: string) => Promise<void>;
+  onSheetImported: (file: File, tab?: string) => Promise<string>;
   onSheetDeleted: () => Promise<void>;
   onWorkbookDeleted: () => Promise<void>;
 }) {
@@ -274,6 +282,8 @@ function WorkbookDetailContent({
             />
           )}
         </div>
+
+        {isAdmin && <SheetImportForm label="Import sheet" createsSheet onImport={onSheetImported} />}
 
         {isAdmin && workbook.sheets.length > 0 && (
           <div className="workbook-sheet-manager" aria-label="Manage workbook sheets">

@@ -1,8 +1,12 @@
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from typing import BinaryIO
+from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
+from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from app.services.excel_types import (
@@ -38,36 +42,33 @@ def normalize_cell_text(value: object) -> str | None:
     return text or None
 
 
-def parse_excel_workbook(source: BinaryIO) -> ParsedWorkbook:
-    """Parse and validate an .xlsx workbook without writing to the database."""
+@contextmanager
+def open_excel_workbook(source: BinaryIO) -> Iterator[Workbook]:
+    """Close Excel resources after inspecting tabs or reading rows."""
     try:
         source.seek(0)
         workbook = load_workbook(source, read_only=True, data_only=True)
-    except (BadZipFile, InvalidFileException, OSError) as error:
+        try:
+            yield workbook
+        finally:
+            workbook.close()
+    except (BadZipFile, InvalidFileException, OSError, KeyError, ValueError, ParseError) as error:
         raise ExcelParseError("The uploaded file is not a readable .xlsx workbook.") from error
 
+
+def parse_excel_workbook(source: BinaryIO) -> ParsedWorkbook:
+    """Parse and validate an .xlsx workbook without writing to the database."""
     errors: list[ValidationErrorDetail] = []
     parsed_sheets: list[ParsedSheet] = []
 
-    try:
+    with open_excel_workbook(source) as workbook:
         for sheet_position, worksheet in enumerate(workbook.worksheets, start=1):
             if _is_sheet_empty(worksheet):
                 continue
 
-            header_mapping = _build_header_mapping(worksheet, errors)
-            if header_mapping is None:
-                continue
-
-            cards = _parse_cards(worksheet, header_mapping, errors)
-            parsed_sheets.append(
-                ParsedSheet(
-                    sheet_name=worksheet.title,
-                    position=sheet_position,
-                    cards=cards,
-                )
-            )
-    finally:
-        workbook.close()
+            parsed_sheets.append(parse_sheet_rows(
+                worksheet.title, worksheet.iter_rows(values_only=True), errors, sheet_position
+            ))
 
     if errors:
         # Returning all issues lets the import UI show every fix needed instead
@@ -75,6 +76,20 @@ def parse_excel_workbook(source: BinaryIO) -> ParsedWorkbook:
         raise ExcelValidationError(errors)
 
     return ParsedWorkbook(sheets=parsed_sheets)
+
+
+def parse_sheet_rows(
+    sheet_name: str,
+    rows: Iterable[Iterable[object]],
+    errors: list[ValidationErrorDetail],
+    position: int = 1,
+) -> ParsedSheet:
+    # Excel and CSV use the same vocabulary columns and row validation.
+    remaining_rows = (tuple(row) for row in rows)
+    header = next(remaining_rows, ())
+    mapping = _build_header_mapping(sheet_name, header, errors)
+    cards = _parse_cards(sheet_name, remaining_rows, mapping, errors) if mapping is not None else []
+    return ParsedSheet(sheet_name=sheet_name, position=position, cards=cards)
 
 
 def _is_sheet_empty(worksheet: Worksheet) -> bool:
@@ -86,10 +101,11 @@ def _is_sheet_empty(worksheet: Worksheet) -> bool:
 
 
 def _build_header_mapping(
-    worksheet: Worksheet,
+    sheet_name: str,
+    header_row: tuple[object, ...],
     errors: list[ValidationErrorDetail],
 ) -> dict[str, int] | None:
-    header_row = next(worksheet.iter_rows(min_row=1, max_row=1, values_only=True), ())
+    error_count = len(errors)
     mapping: dict[str, int] = {}
 
     for index, value in enumerate(header_row):
@@ -100,7 +116,7 @@ def _build_header_mapping(
         if known_key in mapping:
             errors.append(
                 ValidationErrorDetail(
-                    sheet_name=worksheet.title,
+                    sheet_name=sheet_name,
                     row_number=1,
                     column=_display_column(known_key),
                     message="Duplicate recognized header after normalization.",
@@ -114,24 +130,25 @@ def _build_header_mapping(
         if key not in mapping:
             errors.append(
                 ValidationErrorDetail(
-                    sheet_name=worksheet.title,
+                    sheet_name=sheet_name,
                     row_number=1,
                     column=display_name,
                     message="Required header is missing.",
                 )
             )
 
-    return mapping if not _has_header_errors(worksheet.title, errors) else None
+    return mapping if len(errors) == error_count else None
 
 
 def _parse_cards(
-    worksheet: Worksheet,
+    sheet_name: str,
+    rows: Iterable[tuple[object, ...]],
     header_mapping: dict[str, int],
     errors: list[ValidationErrorDetail],
 ) -> list[ParsedCard]:
     cards: list[ParsedCard] = []
 
-    for row_number, row in enumerate(worksheet.iter_rows(min_row=2, values_only=True), start=2):
+    for row_number, row in enumerate(rows, start=2):
         values = {
             key: normalize_cell_text(row[index]) if index < len(row) else None
             for key, index in header_mapping.items()
@@ -143,7 +160,7 @@ def _parse_cards(
         for key in missing_required:
             errors.append(
                 ValidationErrorDetail(
-                    sheet_name=worksheet.title,
+                    sheet_name=sheet_name,
                     row_number=row_number,
                     column=_display_column(key),
                     message="Required value is missing.",
@@ -164,10 +181,6 @@ def _parse_cards(
         )
 
     return cards
-
-
-def _has_header_errors(sheet_name: str, errors: list[ValidationErrorDetail]) -> bool:
-    return any(error.sheet_name == sheet_name and error.row_number == 1 for error in errors)
 
 
 def _display_column(key: str) -> str:
