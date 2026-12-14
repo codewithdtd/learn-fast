@@ -37,6 +37,15 @@ def get_next_sheet_position(db: Session, workbook_id: int) -> int:
 
 
 def refresh_workbook_counts(db: Session, workbook_id: int) -> None:
+    # Serialize recounts before reading aggregates from concurrent sheet writes.
+    workbook = db.scalar(
+        select(Workbook)
+        .where(Workbook.id == workbook_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if workbook is None:
+        return
     sheet_count = db.scalar(
         select(func.count(StudySheet.id)).where(StudySheet.workbook_id == workbook_id)
     ) or 0
@@ -45,10 +54,8 @@ def refresh_workbook_counts(db: Session, workbook_id: int) -> None:
         .join(StudySheet, Flashcard.sheet_id == StudySheet.id)
         .where(StudySheet.workbook_id == workbook_id)
     ) or 0
-    workbook = db.get(Workbook, workbook_id)
-    if workbook is not None:
-        workbook.sheet_count = sheet_count
-        workbook.total_cards = total_cards
+    workbook.sheet_count = sheet_count
+    workbook.total_cards = total_cards
 
 
 def refresh_sheet_card_count(db: Session, sheet: StudySheet) -> None:
